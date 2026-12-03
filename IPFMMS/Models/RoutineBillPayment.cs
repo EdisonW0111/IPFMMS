@@ -12,6 +12,7 @@ public class RoutineBillPayment
     [Column(TypeName="decimal(12,2)")] public decimal amount { get; set; }
     [Required, StringLength(30)] public string paymentMethod { get; set; } = "";
     [Required, StringLength(100)] public string billNameSnapshot { get; set; } = "";
+    [StringLength(100)] public string? paymentReference { get; set; }
     public DateTime createdDate { get; set; } = DateTime.UtcNow;
     [ForeignKey(nameof(billId))] public RoutineBill? Bill { get; set; }
     [ForeignKey(nameof(expenseId))] public Expense? Expense { get; set; }

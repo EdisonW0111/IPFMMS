@@ -961,6 +961,10 @@ namespace IPFMMS.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("varchar(30)");
 
+                    b.Property<string>("paymentReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
                     b.HasKey("paymentId");
 
                     b.HasIndex("expenseId")

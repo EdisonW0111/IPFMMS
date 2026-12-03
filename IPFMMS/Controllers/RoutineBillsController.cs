@@ -109,7 +109,7 @@ public sealed class RoutineBillsController(ApplicationDbContext db, RoutineBillS
         return View(new PayRoutineBillViewModel{BillId=id,EditStamp=RoutineBillEditStamp.For(bill),Amount=bill.amount,PaidDate=Today,PaymentMethod=bill.paymentMethod,Bill=bill});
     }
     [HttpPost,ValidateAntiForgeryToken]
-    public async Task<IActionResult> Pay(string id,[Bind("BillId,EditStamp,Amount,PaidDate,PaymentMethod")] PayRoutineBillViewModel model,CancellationToken ct=default)
+    public async Task<IActionResult> Pay(string id,[Bind("BillId,EditStamp,Amount,PaidDate,PaymentMethod,PaymentReference,ReceiptFile")] PayRoutineBillViewModel model,CancellationToken ct=default)
     {
         if(Owner=="")return Challenge();
         if(id!=model.BillId)return BadRequest();
@@ -130,7 +130,7 @@ public sealed class RoutineBillsController(ApplicationDbContext db, RoutineBillS
         if(!string.IsNullOrWhiteSpace(expenseId))query=query.Where(p=>p.expenseId==expenseId);
         search=search?.Trim();month=month?.Trim();method=method?.Trim();
         if(search?.Length>100||expenseId?.Length>20)return BadRequest("Search or expense reference is too long.");
-        if(!string.IsNullOrEmpty(search))query=query.Where(p=>p.billNameSnapshot.Contains(search)||p.expenseId.Contains(search));
+        if(!string.IsNullOrEmpty(search))query=query.Where(p=>p.billNameSnapshot.Contains(search)||p.expenseId.Contains(search)||(p.paymentReference!=null&&p.paymentReference.Contains(search)));
         if(!string.IsNullOrEmpty(month))
         {
             if(!DateTime.TryParseExact(month,"yyyy-MM",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var start)||start.Year<1000||start.Year>9998)return BadRequest("Choose a valid payment month.");
@@ -143,7 +143,7 @@ public sealed class RoutineBillsController(ApplicationDbContext db, RoutineBillS
         }
         var model=new RoutineBillHistoryViewModel{Search=search,Month=month,Method=method,ExpenseId=expenseId,Count=await query.CountAsync(ct)};
         model.Page=Math.Clamp(page,1,model.Pages);
-        model.Payments=await query.OrderByDescending(p=>p.paidDate).ThenByDescending(p=>p.paymentId).Skip((model.Page-1)*20).Take(20).ToListAsync(ct);
+        model.Payments=await query.Include(p=>p.Expense).OrderByDescending(p=>p.paidDate).ThenByDescending(p=>p.paymentId).Skip((model.Page-1)*20).Take(20).ToListAsync(ct);
         if(Request.Headers["X-Requested-With"]=="XMLHttpRequest")return PartialView("_HistoryResults",model);
         return View(model);
     }

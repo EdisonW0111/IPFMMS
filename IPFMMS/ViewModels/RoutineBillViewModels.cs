@@ -49,6 +49,8 @@ public sealed class PayRoutineBillViewModel
     [Required, Range(typeof(decimal),"0.01","999999999.99"), Display(Name="Amount paid (RM)")] public decimal? Amount { get; set; }
     [Required, DataType(DataType.Date), Display(Name="Payment date")] public DateTime? PaidDate { get; set; }
     [Required, StringLength(30), Display(Name="Payment method")] public string PaymentMethod { get; set; } = "";
+    [StringLength(100), Display(Name="Payment reference (optional)")] public string? PaymentReference { get; set; }
+    [Display(Name="Receipt (optional)")] public Microsoft.AspNetCore.Http.IFormFile? ReceiptFile { get; set; }
     public RoutineBill? Bill { get; set; }
 }
 public sealed class RoutineBillHistoryViewModel

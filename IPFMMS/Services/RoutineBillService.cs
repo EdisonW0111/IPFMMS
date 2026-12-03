@@ -3,7 +3,8 @@ using IPFMMS.Models;
 using IPFMMS.ViewModels;
 using Microsoft.EntityFrameworkCore;
 namespace IPFMMS.Services;
-public sealed class RoutineBillService(ApplicationDbContext db, IdGeneratorService ids)
+public sealed class RoutineBillService(ApplicationDbContext db, IdGeneratorService ids,
+    IReceiptStorageService receipts, ILogger<RoutineBillService> logger)
 {
     public async Task<string> CreateAsync(string owner, CreateRoutineBillViewModel model, CancellationToken ct=default)
     {
@@ -127,6 +128,9 @@ public sealed class RoutineBillService(ApplicationDbContext db, IdGeneratorServi
     public async Task<bool> PayAsync(string owner,PayRoutineBillViewModel model,CancellationToken ct=default)
     {
         var today=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).Date;
+        var reference=string.IsNullOrWhiteSpace(model.PaymentReference)?null:model.PaymentReference.Trim();
+        if(reference?.Length>100)throw new InvalidOperationException("Payment reference must not exceed 100 characters.");
+        await RoutineBillReceiptValidator.ValidateAsync(model.ReceiptFile,ct);
         if(!model.Amount.HasValue||model.Amount<.01m||model.Amount>999999999.99m||model.Amount!=decimal.Round(model.Amount.Value,2))
             throw new InvalidOperationException("Enter a positive payment amount with at most two decimal places.");
         if(!model.PaidDate.HasValue||model.PaidDate.Value.Year<1000||model.PaidDate.Value.Date>today)
@@ -145,9 +149,33 @@ public sealed class RoutineBillService(ApplicationDbContext db, IdGeneratorServi
         var next=NextDueDate(bill);
         if(next.HasValue&&await db.RoutineBillPayments.AnyAsync(p=>p.billId==bill.billId&&p.dueDate==next.Value,ct))throw new InvalidOperationException("The next scheduled date was already paid. Edit this schedule before continuing.");
         var expenseId=await ids.GenerateIdAsync("EXP");
-        db.Expenses.Add(new Expense{ExpenseId=expenseId,UserId=owner,ExpenseCategoryId=bill.expenseCategoryId,Amount=model.Amount.Value,ExpenseDate=model.PaidDate.Value.Date,PaymentMethod=model.PaymentMethod,Description=$"Bill payment: {bill.billName} (due {bill.dueDate:yyyy-MM-dd})"});
-        db.RoutineBillPayments.Add(new RoutineBillPayment{paymentId=await ids.GenerateIdAsync("RBP"),billId=bill.billId,expenseId=expenseId,dueDate=bill.dueDate,paidDate=model.PaidDate.Value.Date,amount=model.Amount.Value,paymentMethod=model.PaymentMethod,billNameSnapshot=bill.billName});
-        if(next.HasValue)bill.dueDate=next.Value;else bill.status="Completed";
-        await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return true;
+        var paymentId=await ids.GenerateIdAsync("RBP");
+        string? receiptPath=null;
+        try
+        {
+            if(model.ReceiptFile!=null)
+            {
+                try { receiptPath=await receipts.UploadAsync(model.ReceiptFile,ct); }
+                catch(OperationCanceledException) { throw; }
+                catch(Exception ex)
+                {
+                    logger.LogError(ex,"Bill payment receipt upload failed for {BillId}.",bill.billId);
+                    throw new InvalidOperationException("The receipt could not be uploaded. No payment was recorded. Please select the file again and retry.");
+                }
+            }
+            db.Expenses.Add(new Expense{ExpenseId=expenseId,UserId=owner,ExpenseCategoryId=bill.expenseCategoryId,Amount=model.Amount.Value,ExpenseDate=model.PaidDate.Value.Date,PaymentMethod=model.PaymentMethod,Description=$"Bill payment: {bill.billName} (due {bill.dueDate:yyyy-MM-dd})",ReceiptPath=receiptPath});
+            db.RoutineBillPayments.Add(new RoutineBillPayment{paymentId=paymentId,billId=bill.billId,expenseId=expenseId,dueDate=bill.dueDate,paidDate=model.PaidDate.Value.Date,amount=model.Amount.Value,paymentMethod=model.PaymentMethod,billNameSnapshot=bill.billName,paymentReference=reference});
+            if(next.HasValue)bill.dueDate=next.Value;else bill.status="Completed";
+            await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return true;
+        }
+        catch
+        {
+            if(receiptPath!=null)
+            {
+                try { await receipts.DeleteAsync(receiptPath,CancellationToken.None); }
+                catch(Exception ex) { logger.LogError(ex,"Failed to clean up unused bill payment receipt for {BillId}.",bill.billId); }
+            }
+            throw;
+        }
     }
 }
